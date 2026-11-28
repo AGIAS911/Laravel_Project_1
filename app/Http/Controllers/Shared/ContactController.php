@@ -1,9 +1,10 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Shared;
 
+use App\Http\Controllers\Controller;
+use App\Models\ContactMessage;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class ContactController extends Controller
 {
@@ -15,7 +16,7 @@ class ContactController extends Controller
             'subject' => 'required|string|max:100',
             'message' => 'required|string|max:3000',
         ]);
-        DB::table('contact_messages')->insert($data + ['created_at' => now()]);
+        ContactMessage::create($data);
 
         return back()->with('success', 'Your message was sent to the MoveIt team.');
     }

@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Driver;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\DriverProfile;
 use App\Models\User;
@@ -22,17 +24,11 @@ class DriverController extends Controller
             return redirect()->route('driver.profile.edit');
         }
         $counts = $driver->bookings()->whereIn('status', ['pending', 'confirmed', 'in_progress', 'completed'])
-            ->selectRaw('status, COUNT(*) AS total')->groupBy('status')->pluck('total', 'status');
+            ->withStatusTotals()->pluck('total', 'status');
 
         $upcoming = $driver->bookings()
             ->with(['customer:id,name', 'vehicle:id,name'])
-            ->where(fn ($query) => $query->where('status', 'in_progress')
-                ->orWhere(fn ($confirmed) => $confirmed->where('status', 'confirmed')
-                    ->where(fn ($scheduled) => $scheduled->where('scheduled_start_at', '>=', now())
-                        ->orWhere('scheduled_end_at', '>=', now()))))
-            ->orderByRaw("CASE WHEN status = 'in_progress' THEN 0 ELSE 1 END")
-            ->orderBy('scheduled_start_at')
-            ->orderBy('id')
+            ->upcomingForDriver()
             ->limit(4)
             ->get();
 
@@ -68,7 +64,7 @@ class DriverController extends Controller
 
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:150'],
-            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique(User::class, 'email')->ignore($user)],
             'current_password' => $request->filled('password') ? ['required', 'current_password'] : ['nullable'],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'license_number' => ['required', 'string', 'max:100'],

@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Customer;
 
+use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\MoveItNotification;
 use App\Models\Payment;
@@ -13,18 +14,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
-use App\Models\Service;
-use App\Models\Vehicle;
-use Carbon\Carbon;
-use App\Models\DriverProfile;
-use App\Models\BookingService;
-use App\Models\ScanSession;
-use App\Models\InventoryItem;
-use App\Models\Review;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 /**
  * Customer side of CliQ deposit payments (upload receipt, see payment history).
  */
@@ -122,20 +111,6 @@ class PaymentController extends Controller
 
         return redirect()->route('payments.index')
             ->with('success', __('payments.submitted'));
-    }
-
-    /**
-     * Stream the receipt image to its owner or an admin only.
-     */
-    public function receipt(Request $request, string $id)
-    {
-        $payment = Payment::with('booking')->findOrFail($id);
-        $user = $request->user();
-
-        abort_unless($user->role === 'admin' || $payment->booking->customer_id === $user->id, 404);
-        abort_unless(Storage::disk('local')->exists($payment->receipt_image), 404);
-
-        return Storage::disk('local')->response($payment->receipt_image);
     }
 
     /**

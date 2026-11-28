@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class DriverProfile extends Model
 {
@@ -35,5 +36,11 @@ class DriverProfile extends Model
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class, 'driver_id');
+    }
+
+    public function reviews(): HasManyThrough
+    {
+        return $this->hasManyThrough(Review::class, Booking::class, 'driver_id', 'booking_id')
+            ->where('bookings.status', 'completed');
     }
 }

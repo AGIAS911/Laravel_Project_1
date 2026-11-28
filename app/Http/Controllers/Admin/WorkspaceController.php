@@ -4,11 +4,11 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\ContactMessage;
 use App\Models\DriverProfile;
 use App\Models\Payment;
 use App\Models\PlatformSetting;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class WorkspaceController extends Controller
 {
@@ -23,19 +23,11 @@ class WorkspaceController extends Controller
 
         $today = now('Asia/Amman')->startOfDay();
         $days = collect(range(6, 0))->map(fn ($offset) => $today->copy()->subDays($offset));
-        $dailyQuery = Booking::query()
-            ->where('created_at', '>=', $days->first()->copy()->utc())
-            ->where('created_at', '<', $today->copy()->addDay()->utc());
-        foreach ($days as $index => $day) {
-            $dailyQuery->selectRaw("COUNT(CASE WHEN created_at >= ? AND created_at < ? THEN 1 END) AS day_$index", [
-                $day->copy()->utc(), $day->copy()->addDay()->utc(),
-            ]);
-        }
-        $counts = $dailyQuery->toBase()->first();
+        $counts = Booking::creationCountsByDay($days);
         $activity = $days->map(fn ($day, $index) => [
             'label' => $day->format('D'),
             'date' => $day->format('d M Y'),
-            'count' => (int) $counts->{"day_$index"},
+            'count' => $counts[$index],
         ]);
         $expiredWithProof = Booking::where('status', 'awaiting_deposit')
             ->where('deposit_due_at', '<=', now())
@@ -48,8 +40,7 @@ class WorkspaceController extends Controller
 
     public function reports(Request $request)
     {
-        $groups = Booking::selectRaw('status, COUNT(*) AS total')
-            ->groupBy('status')->orderByDesc('total')->get();
+        $groups = Booking::withStatusTotals()->orderByDesc('total')->get();
         $approvedDeposits = Payment::where('status', 'approved')->where('purpose', 'deposit')->sum('amount');
         $completed = Booking::where('status', 'completed');
         $recordedCommission = (clone $completed)->sum('commission_amount');
@@ -108,6 +99,6 @@ class WorkspaceController extends Controller
 
     public function inbox()
     {
-        return view('admin.workspace.inbox', ['messages' => DB::table('contact_messages')->latest('id')->paginate(20)]);
+        return view('admin.workspace.inbox', ['messages' => ContactMessage::latest('id')->paginate(20)]);
     }
 }

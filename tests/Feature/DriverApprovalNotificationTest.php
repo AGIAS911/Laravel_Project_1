@@ -53,7 +53,7 @@ class DriverApprovalNotificationTest extends TestCase
             ->assertOk();
     }
 
-    public function test_driver_dashboard_keeps_identity_and_links_in_sidebar_without_topbar(): void
+    public function test_driver_dashboard_displays_identity_and_workspace_links(): void
     {
         $driver = User::factory()->create(['role' => 'driver']);
         DriverProfile::factory()->for($driver, 'user')->create(['status' => 'approved']);
@@ -62,7 +62,7 @@ class DriverApprovalNotificationTest extends TestCase
             ->get(route('driver.dashboard'))
             ->assertOk()
             ->assertDontSee('moveit-topbar', false)
-            ->assertSee('workspace-menu', false)
+            ->assertSee('aria-label="Driver workspace"', false)
             ->assertSee('MOVE<span>IT</span>', false)
             ->assertSee($driver->name)
             ->assertSee(route('driver.dashboard'))
@@ -88,7 +88,8 @@ class DriverApprovalNotificationTest extends TestCase
             ->get(route('notifications.index'))
             ->assertOk()
             ->assertSee('Your account as a driver has been approved')
-            ->assertSee(route('notifications.open', $notification->id));
+            ->assertSee('href="'.route('home').'"', false)
+            ->assertSee('action="'.route('notifications.read', $notification->id).'"', false);
 
         $this->actingAs($otherUser)
             ->post(route('notifications.read', $notification->id))
@@ -96,12 +97,14 @@ class DriverApprovalNotificationTest extends TestCase
 
         $this->get(route('notifications.open', $notification->id))
             ->assertNotFound();
+        $this->assertNull($notification->fresh()->read_at);
 
         $this->actingAs($driver)
             ->get(route('notifications.open', $notification->id))
             ->assertRedirect(route('home'));
 
         $this->assertNotNull($notification->fresh()->read_at);
+        $notification->fresh()->markAsUnread();
 
         $this->actingAs($driver)
             ->post(route('notifications.read', $notification->id))

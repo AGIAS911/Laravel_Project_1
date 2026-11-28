@@ -1,12 +1,14 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Controller;
 use App\Models\VehicleType;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class VehicleTypeController extends Controller
 {
@@ -16,18 +18,6 @@ class VehicleTypeController extends Controller
         $vehicleType->update(['is_active' => $data['is_active']]);
 
         return back()->with('success', 'Status updated.');
-    }
-
-    public function index()
-    {
-        if (request()->user()?->role !== 'admin') {
-            $vehicleTypes = VehicleType::where('is_active', true)->paginate(12);
-
-            return view('info.vehicles', compact('vehicleTypes'));
-        }
-        $vehicleTypes = VehicleType::withCount('vehicles')->latest()->paginate(10);
-
-        return view('vehicle-types.index', compact('vehicleTypes'));
     }
 
     public function create()
@@ -47,13 +37,6 @@ class VehicleTypeController extends Controller
         VehicleType::create($validatedData);
 
         return redirect()->route('vehicle-types.index')->with('success', 'Vehicle type has been added.');
-    }
-
-    public function show(VehicleType $vehicleType)
-    {
-        $vehicleType->loadCount('vehicles');
-
-        return view('vehicle-types.show', compact('vehicleType'));
     }
 
     public function edit(VehicleType $vehicleType)
@@ -92,9 +75,9 @@ class VehicleTypeController extends Controller
 
     private function validationRules(?VehicleType $vehicleType = null): array
     {
-        $uniqueName = 'unique:vehicle_types,name';
+        $uniqueName = Rule::unique(VehicleType::class, 'name');
         if ($vehicleType !== null) {
-            $uniqueName .= ','.$vehicleType->id;
+            $uniqueName->ignore($vehicleType);
         }
 
         return [

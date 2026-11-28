@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Shared;
+
+use App\Http\Controllers\Controller;
 
 use Illuminate\Http\Request;
 
@@ -28,8 +30,7 @@ class HomeController extends Controller
         $recentBookings = collect();
         $recentNotifications = collect();
         if ($user->role === 'customer') {
-            $counts = $user->bookings()->selectRaw('status, COUNT(*) AS total')
-                ->groupBy('status')->pluck('total', 'status')->all();
+            $counts = $user->bookings()->withStatusTotals()->pluck('total', 'status')->all();
             $recentBookings = $user->bookings()->latest()->limit(5)->get();
             $recentNotifications = $user->notifications()->latest()->limit(3)->get();
         }

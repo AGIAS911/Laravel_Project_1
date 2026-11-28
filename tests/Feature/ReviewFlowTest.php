@@ -113,8 +113,15 @@ class ReviewFlowTest extends TestCase
             ])
             ->assertStatus(409);
 
+        $uncompletedBooking = $this->createBooking($driver, $customer);
+        $uncompletedBooking->update(['status' => 'in_progress']);
+        $uncompletedBooking->review()->create(['rating' => 1]);
+
         $this->getJson(route('drivers.show', $driver))
             ->assertOk()
+            ->assertJsonPath('average_rating', 5)
+            ->assertJsonPath('reviews_count', 1)
+            ->assertJsonCount(1, 'ratings')
             ->assertJsonPath('ratings.0.rating', 5)
             ->assertJsonMissingPath('ratings.0.comment');
 

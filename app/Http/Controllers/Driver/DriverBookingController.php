@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Driver;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\Booking;
 use Illuminate\Http\JsonResponse;

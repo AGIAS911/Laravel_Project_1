@@ -1,20 +1,21 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Customer;
 
+use App\Http\Controllers\Controller;
 use App\Models\Booking;
-use App\Models\DriverProfile;
 use App\Models\MoveItNotification;
 use App\Models\PlatformSetting;
+use App\Models\PricingRule;
 use App\Models\Service;
 use App\Models\Vehicle;
+use App\Models\VehicleType;
 use App\Services\PaidBookingMatcher;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\Rule;
 
 class BookingWorkflowController extends Controller
 {
@@ -26,7 +27,7 @@ class BookingWorkflowController extends Controller
                     $fail('Choose a booking time in the future (Amman time).');
                 }
             }],
-            'vehicle_type_id' => ['sometimes', 'integer', 'exists:vehicle_types,id'],
+            'vehicle_type_id' => ['sometimes', 'integer', Rule::exists(VehicleType::class, 'id')],
             'booking_id' => ['sometimes', 'integer'],
         ]);
         $start = \Illuminate\Support\Carbon::parse($window['start'], config('booking.timezone'))->utc();
@@ -50,6 +51,35 @@ class BookingWorkflowController extends Controller
     public function quote(Request $request, Booking $booking)
     {
         return $this->priceDraft($request, $booking, false);
+    }
+
+    public function retryDriverMatch(Request $request, Booking $booking, PaidBookingMatcher $matcher)
+    {
+        abort_unless($booking->customer_id === $request->user()->id, 404);
+        abort_unless($booking->status === 'pending' && $booking->deposit_verified_at && $booking->scheduled_start_at?->isFuture(), 409);
+        $matcher->findDriver($booking->id);
+
+        return redirect()->route('booking.show', $booking);
+    }
+
+    public function cancel(Request $request, Booking $booking)
+    {
+        abort_unless($booking->customer_id === $request->user()->id, 404);
+
+        return DB::transaction(function () use ($booking) {
+            $booking = Booking::lockForUpdate()->findOrFail($booking->id);
+            if ($booking->status !== 'cancelled') {
+                abort_unless(in_array($booking->status, ['pending', 'awaiting_deposit'], true)
+                    && ! $booking->payments()->whereIn('status', ['pending', 'approved'])->exists(),
+                    409, 'This cancellation requires admin review.');
+                $booking->update(['status' => 'cancelled']);
+                if ($booking->driver) {
+                    MoveItNotification::bookingEvent($booking->driver->user_id, $booking, 'The customer cancelled the booking.');
+                }
+            }
+
+            return response()->json($booking->only(['id', 'status']));
+        }, 3);
     }
 
     private function priceDraft(Request $request, Booking $booking, bool $submit)
@@ -86,8 +116,7 @@ class BookingWorkflowController extends Controller
             abort_unless($typeId, 422, 'Choose a vehicle type.');
             $vehicle = Vehicle::availableAt($booking->scheduled_start_at, $booking->scheduled_end_at)
                 ->where('vehicle_type_id', $typeId)
-                ->orderByRaw('base_price + price_per_km * ?', [$meters / 1000])
-                ->orderBy('id')
+                ->orderByTransportPrice($meters / 1000)
                 ->first();
             abort_unless($vehicle, 409, 'No vehicle of this type is available for your appointment. Try another time or vehicle type.');
 
@@ -114,7 +143,7 @@ class BookingWorkflowController extends Controller
                     'commission_rate' => number_format($commission / 100, 2, '.', ''),
                     'commission_amount' => $this->formatMilli(intdiv($total * $commission + 5000, 10000)),
                     'status' => 'awaiting_deposit',
-                    'deposit_due_at' => $this->depositDeadline($booking, $settings),
+                    'deposit_due_at' => $booking->depositDeadline($settings),
                 ]);
             }
 
@@ -124,137 +153,6 @@ class BookingWorkflowController extends Controller
                 ...$quote,
             ]);
         }, 3);
-    }
-
-    public function accept(Request $request, Booking $booking)
-    {
-        return DB::transaction(function () use ($request, $booking) {
-            $booking = $this->assignedBooking($request, $booking);
-            if ($booking->status === 'awaiting_deposit' || ($booking->status === 'confirmed' && $booking->deposit_verified_at)) {
-                return response()->json($booking->only(['id', 'status', 'deposit_due_at']));
-            }
-            abort_unless($booking->status === 'pending' && $booking->scheduled_start_at?->isFuture()
-                && $booking->deposit_amount !== null, 409);
-            abort_if($booking->deposit_verified_at && !$booking->driver_offer_expires_at?->isFuture(),
-                409, 'This booking offer expired.');
-            $driver = DriverProfile::with('user')->lockForUpdate()->findOrFail($booking->driver_id);
-            $vehicle = Vehicle::with('vehicleType')->lockForUpdate()->findOrFail($booking->vehicle_id);
-            abort_unless($vehicle->driver_id === $driver->id, 409);
-            $this->ensureAvailable($booking, $driver, $vehicle);
-
-            if ($booking->deposit_verified_at) {
-                $booking->update(['status' => 'confirmed', 'driver_offer_expires_at' => null]);
-                MoveItNotification::bookingEvent($booking->customer_id, $booking, 'Your driver accepted. Vehicle and driver details are now available.');
-            } else {
-                $booking->update(['status' => 'awaiting_deposit', 'deposit_due_at' => $this->depositDeadline($booking)]);
-                MoveItNotification::bookingEvent($booking->customer_id, $booking, 'The driver accepted your booking.');
-            }
-
-            return response()->json($booking->only(['id', 'status', 'deposit_due_at']));
-        }, 3);
-    }
-
-    public function reject(Request $request, Booking $booking, PaidBookingMatcher $matcher)
-    {
-        $data = $request->validate(['rejection_reason' => 'required|string|max:1000']);
-        if (!$booking->deposit_verified_at) {
-            return $this->transition($request, $booking, 'pending', 'rejected', $data);
-        }
-
-        DB::transaction(function () use ($request, $booking, $matcher) {
-            $current = $this->assignedBooking($request, $booking);
-            abort_unless($current->status === 'pending', 409);
-            $matcher->skipCurrentDriver($current);
-        }, 3);
-        $matcher->findDriver($booking->id);
-
-        return response()->json(['booking_id' => $booking->id, 'status' => 'pending']);
-    }
-
-    public function retryDriverMatch(Request $request, Booking $booking, PaidBookingMatcher $matcher)
-    {
-        abort_unless($booking->customer_id === $request->user()->id, 404);
-        abort_unless($booking->status === 'pending' && $booking->deposit_verified_at && $booking->scheduled_start_at?->isFuture(), 409);
-        $matcher->findDriver($booking->id);
-
-        return redirect()->route('booking.show', $booking);
-    }
-
-    public function start(Request $request, Booking $booking)
-    {
-        return $this->transition($request, $booking, 'confirmed', 'in_progress');
-    }
-
-    public function complete(Request $request, Booking $booking)
-    {
-        return $this->transition($request, $booking, 'in_progress', 'completed');
-    }
-
-    public function cancel(Request $request, Booking $booking)
-    {
-        abort_unless($booking->customer_id === $request->user()->id, 404);
-
-        return DB::transaction(function () use ($booking) {
-            $booking = Booking::lockForUpdate()->findOrFail($booking->id);
-            if ($booking->status !== 'cancelled') {
-                abort_unless(in_array($booking->status, ['pending', 'awaiting_deposit'], true)
-                    && ! $booking->payments()->whereIn('status', ['pending', 'approved'])->exists(),
-                    409, 'This cancellation requires admin review.');
-                $booking->update(['status' => 'cancelled']);
-                if ($booking->driver) {
-                    MoveItNotification::bookingEvent($booking->driver->user_id, $booking, 'The customer cancelled the booking.');
-                }
-            }
-
-            return response()->json($booking->only(['id', 'status']));
-        }, 3);
-    }
-
-    private function transition(Request $request, Booking $booking, string $from, string $to, array $data = [])
-    {
-        return DB::transaction(function () use ($request, $booking, $from, $to, $data) {
-            $booking = $this->assignedBooking($request, $booking);
-            abort_unless($booking->status === $from || $booking->status === $to, 409);
-            if ($booking->status === $from) {
-                $booking->update($data + ['status' => $to]);
-                $message = match ($to) {
-                    'rejected' => 'The driver declined your booking.',
-                    'in_progress' => 'Your move has started.',
-                    'completed' => 'Your move is complete.',
-                };
-                MoveItNotification::bookingEvent($booking->customer_id, $booking, $message);
-            }
-
-            return response()->json(['booking_id' => $booking->id, 'status' => $booking->status]);
-        }, 3);
-    }
-
-    private function assignedBooking(Request $request, Booking $booking): Booking
-    {
-        $driver = $request->user()->driverProfile;
-        abort_unless($driver?->status === 'approved', 403);
-
-        return $driver->bookings()->lockForUpdate()->findOrFail($booking->id);
-    }
-
-    private function ensureAvailable(Booking $booking, DriverProfile $driver, Vehicle $vehicle): void
-    {
-        abort_unless($driver->status === 'approved' && $driver->user?->is_active
-            && $vehicle->status === 'active' && $vehicle->vehicleType?->is_active, 422, 'The vehicle is unavailable.');
-        $conflict = Booking::whereKeyNot($booking->id)
-            ->where(fn ($query) => $query->where('vehicle_id', $vehicle->id)->orWhere('driver_id', $driver->id))
-            ->occupyingWindow($booking->scheduled_start_at, $booking->scheduled_end_at)
-            ->lockForUpdate()->first(['id']);
-        abort_if($conflict !== null, 409, 'The vehicle or driver is booked for that time.');
-    }
-
-    private function depositDeadline(Booking $booking, ?array $settings = null): \Illuminate\Support\Carbon
-    {
-        $settings ??= PlatformSetting::values();
-        $minutes = filter_var($settings['deposit_minutes'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        abort_unless($minutes !== false, 503, 'Deposit deadline is not configured.');
-
-        return now()->addMinutes($minutes)->min($booking->scheduled_start_at);
     }
 
     private function timeMultiplier(\Illuminate\Support\Carbon $appointment): string

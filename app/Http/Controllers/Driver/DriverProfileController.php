@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Driver;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\DriverProfile;
 use App\Models\Review;
@@ -16,13 +18,9 @@ class DriverProfileController extends Controller
             || $user->bookings()->where('driver_id', $driverProfile->id)
                 ->whereIn('status', ['confirmed', 'in_progress', 'completed'])->exists());
 
-        $query = Review::forDriver($driverProfile->id);
-        $summary = (clone $query)
-            ->selectRaw('COUNT(*) as reviews_count, AVG(rating) as average_rating')
-            ->first();
-
-        $ratings = Review::forDriver($driverProfile->id)
-            ->latest()
+        $driverProfile->loadAvg('reviews as average_rating', 'rating');
+        $ratings = $driverProfile->reviews()
+            ->latest('reviews.created_at')
             ->paginate(20);
 
         return response()->json([
@@ -30,8 +28,8 @@ class DriverProfileController extends Controller
                 'id' => $driverProfile->id,
                 'name' => $driverProfile->user->name,
             ] : null,
-            'average_rating' => round((float) ($summary->average_rating ?? 0), 1),
-            'reviews_count' => (int) $summary->reviews_count,
+            'average_rating' => round((float) ($driverProfile->average_rating ?? 0), 1),
+            'reviews_count' => $ratings->total(),
             'ratings' => $ratings->getCollection()
                 ->map(fn (Review $review) => [
                     'rating' => $review->rating,
