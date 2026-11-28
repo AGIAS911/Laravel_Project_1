@@ -1,30 +1,36 @@
 <?php
 
-use App\Http\Controllers\BookingController;
-use App\Http\Controllers\Admin\WorkspaceController;
-use App\Http\Controllers\ContactController;
-use App\Http\Controllers\BookingWorkflowController;
-use App\Http\Controllers\InventoryController;
-use App\Http\Controllers\PricingRuleController;
-use App\Http\Controllers\DriverBookingController;
-use App\Http\Controllers\DriverProfileController;
-use App\Http\Controllers\HomeController;
-use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\ReviewController;
-use App\Http\Controllers\VehicleController;
-use App\Http\Controllers\VehicleTypeController;
+use App\Http\Controllers\Admin\DriverReviewController;
 use App\Http\Controllers\Admin\PaymentReviewController;
+use App\Http\Controllers\Admin\PricingRuleController;
+use App\Http\Controllers\Admin\ServiceController as AdminServiceController;
+use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\Admin\VehicleTypeController as AdminVehicleTypeController;
+use App\Http\Controllers\Admin\WorkspaceController;
+use App\Http\Controllers\Auth\VerificationController;
+use App\Http\Controllers\Customer\BookingController as CustomerBookingController;
+use App\Http\Controllers\Customer\BookingWorkflowController as CustomerBookingWorkflowController;
+use App\Http\Controllers\Customer\InventoryController;
+use App\Http\Controllers\Customer\PaymentController;
+use App\Http\Controllers\Customer\ReviewController;
+use App\Http\Controllers\Customer\ScanSessionController;
+use App\Http\Controllers\Driver\BookingWorkflowController as DriverBookingWorkflowController;
+use App\Http\Controllers\Driver\DriverBookingController;
+use App\Http\Controllers\Driver\DriverController;
+use App\Http\Controllers\Driver\DriverProfileController;
+use App\Http\Controllers\Shared\BookingController;
+use App\Http\Controllers\Shared\BookingServiceController;
+use App\Http\Controllers\Shared\ChatbotController;
+use App\Http\Controllers\Shared\ContactController;
+use App\Http\Controllers\Shared\HomeController;
+use App\Http\Controllers\Shared\NotificationController;
+use App\Http\Controllers\Shared\PaymentReceiptController;
+use App\Http\Controllers\Shared\ProfileController;
+use App\Http\Controllers\Shared\ServiceController;
+use App\Http\Controllers\Shared\VehicleController;
+use App\Http\Controllers\Shared\VehicleTypeController;
 use Illuminate\Support\Facades\Auth;
-use App\Http\Controllers\NotificationController;
-use App\Http\Controllers\UserController;
-use App\Http\Controllers\ServiceController;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\DriverController;
-use App\Http\Controllers\ChatbotController;
-use App\Http\Controllers\PaymentController;
-
-
-use App\Http\Controllers\ScanSessionController;
 
 Route::get('/', function () {
     return view('welcome');
@@ -43,7 +49,7 @@ Route::get('/dashboard', function () {
 Route::get('/home', [HomeController::class, 'index'])->middleware('active')->name('home');
 
 Route::resource('vehicles', VehicleController::class)->middleware(['auth', 'active']);
-Route::resource('vehicle-types', VehicleTypeController::class)->except(['index', 'show'])
+Route::resource('vehicle-types', AdminVehicleTypeController::class)->except(['index', 'show'])
     ->middleware(['auth', 'active', 'role:admin']);
 Route::resource('vehicle-types', VehicleTypeController::class)->only(['index', 'show']);
 Route::get('/drivers/{driverProfile}', [DriverProfileController::class, 'show'])->name('drivers.show');
@@ -58,20 +64,23 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->name('booking.reviews.update');
     Route::delete('/booking/{booking}/review', [ReviewController::class, 'destroy'])
         ->name('booking.reviews.destroy');
-    Route::get('/admin/driver-reviews', [ReviewController::class, 'adminDrivers'])
+    Route::get('/admin/driver-reviews', [DriverReviewController::class, 'index'])
         ->name('admin.driver-reviews.index');
-    Route::get('/admin/drivers/{driverProfile}/reviews', [ReviewController::class, 'adminIndex'])
+    Route::get('/admin/drivers/{driverProfile}/reviews', [DriverReviewController::class, 'show'])
         ->name('admin.drivers.reviews.index');
 });
-Route::resource('booking', BookingController::class)->middleware(['auth', 'active']);
+Route::middleware(['auth', 'active'])->group(function () {
+    Route::resource('booking', CustomerBookingController::class)->except(['index', 'show']);
+    Route::resource('booking', BookingController::class)->only(['index', 'show']);
+});
 
 Route::middleware(['auth', 'active', 'role:customer'])->scopeBindings()->group(function () {
-    Route::get('/bookings/available-vehicles', [BookingWorkflowController::class, 'vehicles'])->name('bookings.vehicles');
-    Route::post('/bookings/{booking}/submit', [BookingWorkflowController::class, 'submit'])->name('bookings.submit');
-    Route::post('/bookings/{booking}/quote', [BookingWorkflowController::class, 'quote'])->name('bookings.quote');
-    Route::post('/bookings/{booking}/match-driver', [BookingWorkflowController::class, 'retryDriverMatch'])
+    Route::get('/bookings/available-vehicles', [CustomerBookingWorkflowController::class, 'vehicles'])->name('bookings.vehicles');
+    Route::post('/bookings/{booking}/submit', [CustomerBookingWorkflowController::class, 'submit'])->name('bookings.submit');
+    Route::post('/bookings/{booking}/quote', [CustomerBookingWorkflowController::class, 'quote'])->name('bookings.quote');
+    Route::post('/bookings/{booking}/match-driver', [CustomerBookingWorkflowController::class, 'retryDriverMatch'])
         ->middleware('throttle:6,1')->name('bookings.match-driver');
-    Route::patch('/bookings/{booking}/cancel', [BookingWorkflowController::class, 'cancel'])->name('bookings.cancel');
+    Route::patch('/bookings/{booking}/cancel', [CustomerBookingWorkflowController::class, 'cancel'])->name('bookings.cancel');
     Route::get('/bookings/{booking}/scan', [ScanSessionController::class, 'workspace'])
         ->name('scan-sessions.workspace');
     Route::post('/bookings/{booking}/scan-sessions', [ScanSessionController::class, 'store'])
@@ -90,7 +99,7 @@ Route::middleware(['auth', 'active', 'role:customer'])->scopeBindings()->group(f
     Route::delete('/bookings/{booking}/inventory/{inventoryItem}', [InventoryController::class, 'destroy'])->name('bookings.inventory.destroy');
 });
 
-Route::resource('booking-services', \App\Http\Controllers\BookingServiceController::class)
+Route::resource('booking-services', BookingServiceController::class)
     ->middleware(['auth', 'active']);
 
 Route::middleware(['auth', 'active'])->group(function () {
@@ -110,12 +119,12 @@ Route::middleware(['auth', 'active'])->group(function () {
 Auth::routes(['verify' => true]);
 Route::view('/driver/application-pending', 'driver.application-pending')->name('driver.application.pending');
 Route::middleware(['auth', 'active'])->group(function () {
-    Route::post('/email/verification-notification', [\App\Http\Controllers\Auth\VerificationController::class, 'resend'])
+    Route::post('/email/verification-notification', [VerificationController::class, 'resend'])
         ->name('verification.send');
     Route::put('/password', [ProfileController::class, 'updatePassword']);
     Route::put('/password/reset', [ProfileController::class, 'updatePassword']);
 });
-Route::resource('services', ServiceController::class)->except(['index', 'show'])
+Route::resource('services', AdminServiceController::class)->except(['index', 'show'])
     ->middleware(['auth', 'active', 'role:admin']);
 Route::resource('services', ServiceController::class)->only(['index', 'show']);
 
@@ -123,10 +132,10 @@ Route::resource('services', ServiceController::class)->only(['index', 'show']);
 Route::middleware(['auth', 'active', 'role:driver'])->prefix('driver')->name('driver.')->group(function () {
     Route::get('/bookings', [DriverBookingController::class, 'index'])->name('bookings.index');
     Route::get('/schedule', [DriverBookingController::class, 'schedule'])->name('schedule');
-    Route::patch('/bookings/{booking}/accept', [BookingWorkflowController::class, 'accept'])->name('bookings.accept');
-    Route::patch('/bookings/{booking}/reject', [BookingWorkflowController::class, 'reject'])->name('bookings.reject');
-    Route::patch('/bookings/{booking}/start', [BookingWorkflowController::class, 'start'])->name('bookings.start');
-    Route::patch('/bookings/{booking}/complete', [BookingWorkflowController::class, 'complete'])->name('bookings.complete');
+    Route::patch('/bookings/{booking}/accept', [DriverBookingWorkflowController::class, 'accept'])->name('bookings.accept');
+    Route::patch('/bookings/{booking}/reject', [DriverBookingWorkflowController::class, 'reject'])->name('bookings.reject');
+    Route::patch('/bookings/{booking}/start', [DriverBookingWorkflowController::class, 'start'])->name('bookings.start');
+    Route::patch('/bookings/{booking}/complete', [DriverBookingWorkflowController::class, 'complete'])->name('bookings.complete');
     Route::get('/dashboard', [DriverController::class, 'dashboard'])->name('dashboard');
     Route::get('/profile', [DriverController::class, 'show'])->name('profile.show');
     Route::get('/profile/edit', [DriverController::class, 'edit'])->name('profile.edit');
@@ -140,8 +149,8 @@ Route::middleware(['auth', 'active', 'role:admin'])
     ->group(function () {
         Route::get('/dashboard', [WorkspaceController::class, 'index'])->name('dashboard');
         Route::get('/driver-approvals', [UserController::class, 'index'])->name('driver-approvals');
-        Route::patch('/vehicle-types/{vehicleType}/status', [VehicleTypeController::class, 'setStatus'])->name('vehicle-types.status');
-        Route::patch('/services/{service}/status', [ServiceController::class, 'setStatus'])->name('services.status');
+        Route::patch('/vehicle-types/{vehicleType}/status', [AdminVehicleTypeController::class, 'setStatus'])->name('vehicle-types.status');
+        Route::patch('/services/{service}/status', [AdminServiceController::class, 'setStatus'])->name('services.status');
         Route::get('/reports/export', [WorkspaceController::class, 'exportReports'])->name('reports.export');
         Route::get('/reports', [WorkspaceController::class, 'reports'])->name('reports');
         Route::get('/settings', [WorkspaceController::class, 'settings'])->name('settings');
@@ -159,7 +168,7 @@ Route::middleware(['auth', 'active', 'role:admin'])
 
 Auth::routes();
 
-Route::get('/home', [App\Http\Controllers\HomeController::class, 'index'])->name('home');
+Route::get('/home', [HomeController::class, 'index'])->name('home');
 
 Route::get('/chatbot', [ChatbotController::class, 'index'])->name('chatbot.index');
 Route::get('/chatbot/conversations/{conversation}', [ChatbotController::class, 'history'])
@@ -177,6 +186,6 @@ Route::middleware(['auth', 'active', 'role:customer'])->group(function () {
         ->name('payments.store');
 });
 
-Route::middleware(['auth', 'active'])->get('/payments/{id}/receipt', [PaymentController::class, 'receipt'])
+Route::middleware(['auth', 'active'])->get('/payments/{id}/receipt', [PaymentReceiptController::class, 'show'])
     ->name('payments.receipt');
 

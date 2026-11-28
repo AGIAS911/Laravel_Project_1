@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Controllers\ScanSessionController;
+use App\Http\Controllers\Customer\ScanSessionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('scanner')->group(function () {

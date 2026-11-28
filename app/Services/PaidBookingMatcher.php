@@ -34,8 +34,7 @@ class PaidBookingMatcher
             $candidates = Vehicle::availableAt($start, $end)
                 ->where('vehicle_type_id', $booking->preferred_vehicle_type_id)
                 ->whereNotIn('driver_id', DB::table('booking_driver_skips')->where('booking_id', $booking->id)->select('driver_id'))
-                ->orderByRaw('base_price + price_per_km * ?', [(float) $booking->distance_km])
-                ->orderBy('id')
+                ->orderByTransportPrice((float) $booking->distance_km)
                 ->get(['id', 'driver_id']);
 
             foreach ($candidates as $candidate) {

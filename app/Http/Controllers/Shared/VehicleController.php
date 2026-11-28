@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Shared;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\DriverProfile;
 use App\Models\Vehicle;
@@ -9,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class VehicleController extends Controller
 {
@@ -67,10 +70,10 @@ class VehicleController extends Controller
             $request->merge(['driver_id' => $driver->id]);
         }
         $validatedData = $request->validate([
-            'vehicle_type_id' => 'required|exists:vehicle_types,id',
-            'driver_id' => 'required|exists:driver_profiles,id',
+            'vehicle_type_id' => ['required', Rule::exists(VehicleType::class, 'id')],
+            'driver_id' => ['required', Rule::exists(DriverProfile::class, 'id')],
             'name' => 'required|string|max:150',
-            'plate_number' => 'required|string|max:30|unique:vehicles,plate_number',
+            'plate_number' => ['required', 'string', 'max:30', Rule::unique(Vehicle::class, 'plate_number')],
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'capacity_kg' => 'required|in:small,medium,large',
             'capacity_m3' => 'required|in:small,medium,large',
@@ -128,10 +131,10 @@ class VehicleController extends Controller
             $request->merge(['driver_id' => $driver->id]);
         }
         $validatedData = $request->validate([
-            'vehicle_type_id' => 'required|exists:vehicle_types,id',
-            'driver_id' => 'required|exists:driver_profiles,id',
+            'vehicle_type_id' => ['required', Rule::exists(VehicleType::class, 'id')],
+            'driver_id' => ['required', Rule::exists(DriverProfile::class, 'id')],
             'name' => 'required|string|max:150',
-            'plate_number' => 'required|string|max:30|unique:vehicles,plate_number,'.$vehicle->id,
+            'plate_number' => ['required', 'string', 'max:30', Rule::unique(Vehicle::class, 'plate_number')->ignore($vehicle)],
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'capacity_kg' => 'required|string|in:small,medium,large',
             'capacity_m3' => 'required|string|in:small,medium,large',

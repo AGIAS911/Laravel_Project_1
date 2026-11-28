@@ -26,15 +26,26 @@ class BookingBackendTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_customer_payment_page_explains_when_a_deposit_is_due(): void
+    public function test_customer_payment_page_only_lists_bookings_awaiting_a_deposit(): void
     {
         $customer = User::factory()->create(['role' => 'customer']);
+        $pending = Booking::factory()->for($customer, 'customer')->create(['status' => 'pending']);
 
         $this->actingAs($customer)->get(route('payments.index'))
             ->assertOk()
-            ->assertSee('No deposit payment is due yet.')
-            ->assertSee('after your driver accepts a booking.')
-            ->assertSee(route('booking.index'));
+            ->assertSee('No deposits currently due.')
+            ->assertDontSee(route('booking.show', $pending));
+
+        $awaiting = Booking::factory()->for($customer, 'customer')->create([
+            'status' => 'awaiting_deposit',
+            'deposit_amount' => '4.000',
+            'deposit_due_at' => now()->addHour(),
+        ]);
+
+        $this->get(route('payments.index'))
+            ->assertOk()
+            ->assertSee(route('payments.create', ['booking_id' => $awaiting->id]))
+            ->assertDontSee(route('booking.show', $pending));
     }
 
     public function test_driver_dashboard_highlights_the_new_request_count(): void
@@ -59,7 +70,16 @@ class BookingBackendTest extends TestCase
             $page->getContent(),
         );
         $this->get(route('booking.edit', $booking))->assertOk()
-            ->assertSee(route('booking.show', $booking).'#review');
+            ->assertSee(route('booking.show', $booking).'#services');
+
+        $this->postJson(route('bookings.inventory.store', $booking), [
+            'item_type' => 'sofa', 'quantity' => 1,
+        ])->assertCreated();
+        $page = $this->get(route('booking.show', $booking))->assertOk();
+        $this->assertMatchesRegularExpression(
+            '/<li\b[^>]*class="is-current"[^>]*aria-current="step"[^>]*>\s*<span[^>]*>2<\/span>\s*<a[^>]*>Route, time and vehicle type<\/a>/s',
+            $page->getContent(),
+        );
     }
 
     public function test_contact_messages_and_platform_settings_are_available_only_to_admins(): void
@@ -108,6 +128,23 @@ class BookingBackendTest extends TestCase
         ])->assertRedirect(route('admin.settings'))->assertSessionHasNoErrors();
         $this->get(route('admin.settings'))->assertOk()->assertSee('Test Beneficiary');
         $this->assertSame('TEST', \App\Models\PlatformSetting::values()['clik_id']);
+    }
+
+    public function test_admin_booking_activity_counts_bookings_by_amman_day(): void
+    {
+        $today = now('Asia/Amman')->startOfDay();
+        $firstDay = $today->copy()->subDays(6)->utc();
+        $todayStart = $today->copy()->utc();
+        $tomorrow = $today->copy()->addDay()->utc();
+
+        foreach ([$firstDay->copy()->subSecond(), $firstDay, $todayStart->copy()->subSecond(), $todayStart, $tomorrow] as $createdAt) {
+            Booking::factory()->create(['created_at' => $createdAt]);
+        }
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertViewHas('activity', fn ($activity) => $activity->pluck('count')->all() === [1, 0, 0, 0, 0, 1, 1]);
     }
 
     public function test_expiry_releases_only_holds_without_a_pending_receipt(): void
@@ -231,13 +268,18 @@ class BookingBackendTest extends TestCase
         $this->assertTrue(Payment::referenceInUse('test-123'));
         $payment = $booking->payments()->firstOrFail();
         Storage::disk('local')->assertExists($payment->receipt_image);
+        $receiptUrl = route('payments.receipt', $payment);
+        $this->get($receiptUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->actingAs(User::factory()->create())->get($receiptUrl)->assertNotFound();
+        $this->actingAs($customer);
         $this->get(route('booking.show', $booking))->assertOk()
             ->assertSee('Receipt under review')->assertSee('View payment status')
             ->assertDontSee('Confirm cancellation');
         $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->get(route('admin.payments.show', $payment))->assertOk()
             ->assertSee('Receipt image')->assertSee('Transfer details')->assertSee('Verified amount')
-            ->assertSee(route('payments.receipt', $payment));
+            ->assertSee($receiptUrl);
+        $this->get($receiptUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
         $this->get(route('admin.payments.index', ['q' => 'Test-123']))
             ->assertOk()->assertSee('Under review (1)')->assertSee(route('admin.payments.show', $payment));
         $this->get(route('admin.payments.index', ['q' => 'no-matching-reference']))
@@ -263,6 +305,29 @@ class BookingBackendTest extends TestCase
         $this->patchJson(route('driver.bookings.start', $booking))->assertOk();
         $this->patchJson(route('driver.bookings.complete', $booking))->assertOk()
             ->assertJsonPath('status', 'completed');
+    }
+
+    public function test_driver_accepting_an_unpaid_booking_sets_the_deposit_deadline(): void
+    {
+        $this->freezeTime();
+        config(['booking.deposit_minutes' => 30]);
+        $vehicle = Vehicle::factory()->for(VehicleType::factory()->state(['is_active' => true]))
+            ->create(['status' => 'active']);
+        $start = now()->addMinutes(15)->startOfSecond();
+        $booking = Booking::factory()->for($vehicle)->for($vehicle->driver, 'driver')->create([
+            'status' => 'pending',
+            'deposit_amount' => '4.000',
+            'scheduled_start_at' => $start,
+            'scheduled_end_at' => Booking::slotEnd($start),
+        ]);
+
+        $this->actingAs($booking->customer)->patchJson(route('driver.bookings.accept', $booking))
+            ->assertForbidden();
+        $this->actingAs($vehicle->driver->user)->patchJson(route('driver.bookings.accept', $booking))
+            ->assertOk()
+            ->assertJsonPath('status', 'awaiting_deposit');
+
+        $this->assertTrue($booking->refresh()->deposit_due_at->equalTo($start));
     }
 
     public function test_scanner_pairing_is_single_use_and_close_revokes_device(): void

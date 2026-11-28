@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Booking;
 use App\Models\DriverProfile;
+use App\Models\PricingRule;
 use App\Models\Service;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -144,10 +145,14 @@ class BookingWizardTest extends TestCase
         Vehicle::factory()->for($type)->create([
             'status' => 'active', 'base_price' => '12.000', 'price_per_km' => '2.000',
         ]);
+        Vehicle::factory()->for($type)->create([
+            'status' => 'active', 'base_price' => '10.000', 'price_per_km' => '4.000',
+        ]);
         $service = Service::factory()->create(['type' => Service::TYPE_TRANSPORT, 'unit' => 'fixed', 'price' => '3.000', 'is_active' => true]);
         $booking = Booking::factory()->for($customer, 'customer')->create([
             'booking_method' => 'quick', 'status' => 'draft', 'driver_id' => null,
-            'preferred_vehicle_type_id' => $type->id, 'scheduled_start_at' => now()->addDay(),
+            'preferred_vehicle_type_id' => $type->id,
+            'scheduled_start_at' => now(config('booking.timezone'))->addDay()->setTime(12, 0)->utc(),
             'pickup_latitude' => '31.91', 'pickup_longitude' => '35.9',
             'destination_latitude' => '31.98', 'destination_longitude' => '35.92',
         ]);
@@ -161,7 +166,18 @@ class BookingWizardTest extends TestCase
             ->assertDontSee('Continue to CliQ payment');
         $this->postJson(route('bookings.quote', $booking))->assertOk()
             ->assertJsonPath('total_price', '20.000')->assertJsonPath('deposit_amount', null);
-        $this->postJson(route('bookings.submit', $booking), ['expected_total' => '20.000'])->assertServiceUnavailable()
+
+        PricingRule::create([
+            'name' => 'Midday rate',
+            'start_time' => '11:00:00',
+            'end_time' => '13:00:00',
+            'multiplier' => '1.500',
+            'is_active' => true,
+        ]);
+
+        $this->postJson(route('bookings.quote', $booking))->assertOk()
+            ->assertJsonPath('total_price', '28.500')->assertJsonPath('deposit_amount', null);
+        $this->postJson(route('bookings.submit', $booking), ['expected_total' => '28.500'])->assertServiceUnavailable()
             ->assertJsonPath('message', 'CliQ checkout is temporarily unavailable. Your draft is saved.');
         $this->assertSame('draft', $booking->refresh()->status);
         $this->assertNull($booking->total_price);

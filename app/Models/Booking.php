@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 class Booking extends Model
 {
@@ -91,9 +92,61 @@ class Booking extends Model
             ->where('scheduled_end_at', '>', $start);
     }
 
+    public function scopeWithStatusTotals(Builder $query): Builder
+    {
+        return $query->selectRaw('status, COUNT(*) AS total')->groupBy('status');
+    }
+
+    public function scopeUpcomingForDriver(Builder $query): Builder
+    {
+        $now = now();
+
+        return $query->where(fn ($bookings) => $bookings->where('status', 'in_progress')
+            ->orWhere(fn ($confirmed) => $confirmed->where('status', 'confirmed')
+                ->where(fn ($scheduled) => $scheduled->where('scheduled_start_at', '>=', $now)
+                    ->orWhere('scheduled_end_at', '>=', $now))))
+            ->orderByRaw("CASE WHEN status = 'in_progress' THEN 0 ELSE 1 END")
+            ->orderBy('scheduled_start_at')
+            ->orderBy('id');
+    }
+
+    /**
+     * @param  Collection<int, Carbon>  $days  Start of each day in chronological order.
+     * @return Collection<int, int>
+     */
+    public static function creationCountsByDay(Collection $days): Collection
+    {
+        if ($days->isEmpty()) {
+            return collect();
+        }
+
+        $days = $days->values();
+        $query = static::where('created_at', '>=', $days->first()->copy()->utc())
+            ->where('created_at', '<', $days->last()->copy()->addDay()->utc());
+
+        foreach ($days as $index => $day) {
+            $query->selectRaw("COUNT(CASE WHEN created_at >= ? AND created_at < ? THEN 1 END) AS day_$index", [
+                $day->copy()->utc(), $day->copy()->addDay()->utc(),
+            ]);
+        }
+
+        $counts = $query->first();
+
+        return $days->map(fn (Carbon $day, int $index) => (int) $counts->{"day_$index"});
+    }
+
     public function needsInventory(): bool
     {
         return $this->booking_method !== 'quick';
+    }
+
+    public function depositDeadline(?array $settings = null): Carbon
+    {
+        $settings ??= PlatformSetting::values();
+        $minutes = filter_var($settings['deposit_minutes'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        abort_unless($minutes !== false, 503, 'Deposit deadline is not configured.');
+
+        return now()->addMinutes($minutes)->min($this->scheduled_start_at);
     }
 
     public function remainingDeposit(): string

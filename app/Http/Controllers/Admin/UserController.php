@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\DriverProfile;
 use App\Models\User;
@@ -45,7 +47,7 @@ class UserController extends Controller
     {
         $validatedData = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255|unique:users',
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique(User::class, 'email')],
             'password' => 'required|string|min:8',
             'role' => 'required|in:admin,driver,customer',
         ]);
@@ -71,7 +73,7 @@ class UserController extends Controller
 
         $validatedData = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique(User::class, 'email')->ignore($user)],
             'phone' => ['nullable', 'string', 'max:30'],
             'license_number' => [
                 Rule::requiredIf($user->role === 'driver' && !$user->driverProfile && $request->hasFile('license_image')),

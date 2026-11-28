@@ -51,6 +51,11 @@ class Vehicle extends Model
             ->whereDoesntHave('driver.bookings', $overlap);
     }
 
+    public function scopeOrderByTransportPrice(Builder $query, float $distanceKm): Builder
+    {
+        return $query->orderByRaw('base_price + price_per_km * ?', [$distanceKm])->orderBy('id');
+    }
+
     public function vehicleType(): BelongsTo
     {
         return $this->belongsTo(VehicleType::class);

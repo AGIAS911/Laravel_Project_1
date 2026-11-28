@@ -1,6 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Shared;
+
+use App\Http\Controllers\Controller;
 
 use App\Models\Booking;
 use App\Models\BookingService;
@@ -42,12 +44,12 @@ class BookingServiceController extends Controller
     public function store(Request $request)
     {
         $data = $request->validate([
-            'booking_id' => ['required', 'integer', 'exists:bookings,id'],
+            'booking_id' => ['required', 'integer', Rule::exists(Booking::class, 'id')],
             'service_id' => [
                 'required',
                 'integer',
-                Rule::exists('services', 'id')->where('is_active', true),
-                Rule::unique('booking_services')->where('booking_id', $request->input('booking_id')),
+                Rule::exists(Service::class, 'id')->where('is_active', true),
+                Rule::unique(BookingService::class, 'service_id')->where('booking_id', $request->input('booking_id')),
             ],
             'quantity' => ['required', 'integer', 'min:1', 'max:1000'],
         ]);
