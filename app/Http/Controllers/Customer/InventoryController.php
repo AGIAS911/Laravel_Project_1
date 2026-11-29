@@ -13,6 +13,8 @@ use Illuminate\Validation\Rule;
 
 class InventoryController extends Controller
 {
+    private const QUANTITY_RULES = ['required', 'integer', 'min:1', 'max:1000'];
+
     public function index(Request $request, Booking $booking)
     {
         abort_unless($booking->customer_id === $request->user()->id, 404);
@@ -69,6 +71,22 @@ class InventoryController extends Controller
         });
     }
 
+    public function updateQuantity(Request $request, Booking $booking, InventoryItem $inventoryItem)
+    {
+        abort_unless($booking->customer_id === $request->user()->id, 404);
+        $data = $request->validate(['quantity' => self::QUANTITY_RULES]);
+
+        return DB::transaction(function () use ($request, $booking, $inventoryItem, $data) {
+            $booking = $this->draft($request, $booking);
+            $item = $booking->inventoryItems()->findOrFail($inventoryItem->id);
+            $item->quantity = $data['quantity'];
+            $item->quantity_overridden = true;
+            $item->save();
+
+            return response()->json($item);
+        });
+    }
+
     public function destroy(Request $request, Booking $booking, InventoryItem $inventoryItem)
     {
         return DB::transaction(function () use ($request, $booking, $inventoryItem) {
@@ -96,7 +114,7 @@ class InventoryController extends Controller
     {
         $data = $request->validate([
             'item_type' => ['required', Rule::in(array_keys(config('inventory.items')))],
-            'quantity' => ['required', 'integer', 'min:1', 'max:1000'],
+            'quantity' => self::QUANTITY_RULES,
             'estimated_weight_kg' => ['nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:10000'],
             'estimated_volume_m3' => ['nullable', 'numeric', 'decimal:0,3', 'gt:0', 'max:1000'],
             'notes' => ['nullable', 'string', 'max:2000'],

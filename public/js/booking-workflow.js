@@ -5,9 +5,14 @@
     const checkout = document.getElementById('submit-booking');
     const quantityForms = [...document.querySelectorAll('[data-auto-quantity]')];
     const serviceFeedback = document.querySelector('.product-service-panel [data-workflow-status]');
+    const inventory = document.querySelector('[data-live-inventory]');
+    const inventoryFeedback = inventory?.closest('[data-workflow-scope]')?.querySelector('[data-workflow-status]');
     let quantityTimer;
     let savingQuantities = false;
     let quoteNeedsRefresh = true;
+    let inventoryTimer;
+    let inventorySave;
+    let inventoryRevision = 0;
 
     if (location.hash === '#inventory') {
         window.addEventListener('load', () => {
@@ -34,6 +39,43 @@
 
     function unsavedQuantities() {
         return quantityForms.filter(({ elements: { quantity } }) => quantity.value !== quantity.defaultValue);
+    }
+
+    function unsavedInventoryQuantities() {
+        if (!inventory) return [];
+        return [...inventory.querySelectorAll('[data-inventory-quantity]')]
+            .filter(input => input.value !== input.defaultValue);
+    }
+
+    function saveInventoryQuantities() {
+        clearTimeout(inventoryTimer);
+        if (inventorySave) return inventorySave;
+        if (!unsavedInventoryQuantities().length) return Promise.resolve(true);
+
+        inventoryFeedback.textContent = 'Saving quantities…';
+        inventorySave = (async () => {
+            let pending = unsavedInventoryQuantities();
+            while (pending.length) {
+                const input = pending.find(input => input.validity.valid);
+                if (!input) {
+                    inventoryFeedback.textContent = 'Enter a whole quantity from 1 to 1,000.';
+                    return false;
+                }
+                const quantity = input.value;
+                const body = new URLSearchParams({ _method: 'PATCH', quantity });
+                await request(input.form.action, { method: 'POST', body, redirect: 'error' });
+                input.defaultValue = quantity;
+                pending = unsavedInventoryQuantities();
+            }
+            inventoryFeedback.textContent = 'Quantities saved.';
+            return true;
+        })().catch(error => {
+            inventoryFeedback.textContent = error.status ? error.message : 'Could not save quantities. Try again.';
+            return false;
+        }).finally(() => {
+            inventorySave = null;
+        });
+        return inventorySave;
     }
 
     function refreshQuote() {
@@ -115,6 +157,9 @@
             if (serviceFeedback) serviceFeedback.textContent = 'Finish updating your quantities first.';
             return;
         }
+        if (form !== quoteForm && (inventorySave || unsavedInventoryQuantities().length)
+            && !await saveInventoryQuantities()) return;
+
         const scope = form.closest('[data-workflow-scope]');
         const feedback = scope?.querySelector('[data-workflow-status]') || pageToast;
         const button = event.submitter;
@@ -180,20 +225,43 @@
 
     refreshQuote();
 
-    const inventory = document.querySelector('[data-live-inventory]');
     if (!inventory) return;
+
+    inventory.addEventListener('input', (event) => {
+        if (!event.target.matches('[data-inventory-quantity]')) return;
+        inventoryRevision += 1;
+        clearTimeout(inventoryTimer);
+        inventoryTimer = setTimeout(saveInventoryQuantities, 350);
+    });
+
+    document.addEventListener('click', async (event) => {
+        const link = event.target.closest('a[href]');
+        if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
+            || event.altKey || event.shiftKey || link.hasAttribute('download')
+            || (link.target && link.target !== '_self') || link.origin !== location.origin
+            || (link.pathname === location.pathname && link.search === location.search)
+            || (!inventorySave && !unsavedInventoryQuantities().length)) return;
+
+        event.preventDefault();
+        if (await saveInventoryQuantities()) location.assign(link.href);
+    });
+
+    function inventoryBusy() {
+        return inventorySave || unsavedInventoryQuantities().length || inventory.contains(document.activeElement)
+            || inventory.querySelector('button:disabled');
+    }
+
     let refreshing = false;
     setInterval(async () => {
-        if (refreshing || document.hidden || inventory.contains(document.activeElement)
-            || inventory.querySelector('button:disabled')) return;
+        if (refreshing || document.hidden || inventoryBusy()) return;
         refreshing = true;
+        const revision = inventoryRevision;
         try {
             const response = await fetch(inventory.dataset.liveInventory, { cache: 'no-store' });
             if (!response.ok || response.redirected) return;
             const page = new DOMParser().parseFromString(await response.text(), 'text/html');
             const updated = page.querySelector('[data-live-inventory]');
-            if (updated && updated.innerHTML !== inventory.innerHTML && !inventory.contains(document.activeElement)
-                && !inventory.querySelector('button:disabled')) {
+            if (updated && updated.innerHTML !== inventory.innerHTML && revision === inventoryRevision && !inventoryBusy()) {
                 inventory.replaceChildren(...updated.childNodes);
             }
         } catch {

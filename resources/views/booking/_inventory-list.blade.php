@@ -34,7 +34,7 @@
                     $action = match ($item->status) {
                         'suggested' => 'Confirm item',
                         'excluded' => 'Restore item',
-                        default => 'Save changes',
+                        default => 'Save item details',
                     };
                 @endphp
                 <li @class(['inventory-item', 'is-suggested' => $item->status === 'suggested'])>
@@ -63,7 +63,7 @@
                         </div>
                         <div>
                             <label class="form-label" for="item-quantity-{{ $item->id }}">Quantity</label>
-                            <input class="form-control" id="item-quantity-{{ $item->id }}" name="quantity" type="number" min="1" max="1000" value="{{ $item->quantity }}" required>
+                            <input class="form-control" id="item-quantity-{{ $item->id }}" name="quantity" type="number" min="1" max="1000" value="{{ $item->quantity }}" data-inventory-quantity required>
                         </div>
                         <div class="inventory-item-actions">
                             <button @class(['btn', 'btn-primary' => $item->status === 'suggested', 'btn-outline-primary' => $item->status !== 'suggested']) name="status" value="confirmed">
@@ -122,7 +122,7 @@
                 <a class="btn btn-outline-primary" href="{{ $booking->booking_method
                     ? route('booking.edit', ['booking' => $booking, 'step' => 'type'])
                     : ($hasMoveDetails ? '#services' : route('booking.edit', $booking)) }}">
-                    {{ $booking->booking_method ? 'See recommended vehicle sizes' : ($hasMoveDetails ? 'Continue to services' : 'Set route and time') }}
+                    {{ $booking->booking_method ? 'See vehicle size recommendation' : ($hasMoveDetails ? 'Continue to services' : 'Set route and time') }}
                     <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i>
                 </a>
             </div>

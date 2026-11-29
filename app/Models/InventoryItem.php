@@ -10,7 +10,7 @@ class InventoryItem extends Model
 {
     use HasFactory;
 
-    protected $hidden = ['image'];
+    protected $hidden = ['image', 'quantity_overridden'];
 
     protected $fillable = [
         'booking_id',
@@ -30,6 +30,7 @@ class InventoryItem extends Model
     {
         return [
             'quantity' => 'integer',
+            'quantity_overridden' => 'boolean',
         ];
     }
 

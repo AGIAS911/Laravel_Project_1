@@ -96,6 +96,7 @@ Route::middleware(['auth', 'active', 'role:customer'])->scopeBindings()->group(f
     Route::post('/bookings/start-inventory', [InventoryController::class, 'startBooking'])->name('bookings.inventory.start');
     Route::post('/bookings/{booking}/inventory', [InventoryController::class, 'store'])->name('bookings.inventory.store');
     Route::put('/bookings/{booking}/inventory/{inventoryItem}', [InventoryController::class, 'update'])->name('bookings.inventory.update');
+    Route::patch('/bookings/{booking}/inventory/{inventoryItem}', [InventoryController::class, 'updateQuantity'])->name('bookings.inventory.quantity');
     Route::delete('/bookings/{booking}/inventory/{inventoryItem}', [InventoryController::class, 'destroy'])->name('bookings.inventory.destroy');
 });
 

@@ -124,7 +124,7 @@ class BookingWorkflowController extends Controller
                 + $services->sum(fn ($line) => $this->milli($line->unit_price) * $line->quantity);
             abort_unless($total > 0 && $total <= 9999999999, 422, 'The booking total is outside the supported range.');
 
-            // حماية السعر لو تغير بين فترة الارسال والمعاينة بطلع ايرور
+            
             abort_if(isset($expected['expected_total']) && $expected['expected_total'] !== $this->formatMilli($total),
                 409, 'The quote changed. Calculate it again before sending.');
 
