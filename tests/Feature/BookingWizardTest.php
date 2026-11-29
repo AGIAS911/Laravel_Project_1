@@ -54,7 +54,8 @@ class BookingWizardTest extends TestCase
         $this->get($step('vehicles'))->assertOk()
             ->assertSee('Choose your vehicle size')
             ->assertSee('landing/img/vehicle-compact-van.svg')
-            ->assertSee('type="radio" name="preferred_vehicle_type_id"', false);
+            ->assertSee('type="radio" name="preferred_vehicle_type_id"', false)
+            ->assertDontSee(' Recommended</span>', false);
         $this->put(route('booking.update', $booking), ['booking_step' => 'type', 'preferred_vehicle_type_id' => $type->id])
             ->assertRedirect($step('route'));
         $this->assertNull($booking->refresh()->vehicle_id);
@@ -220,7 +221,7 @@ class BookingWizardTest extends TestCase
             ->assertOk()->assertJsonPath('status', 'confirmed');
     }
 
-    public function test_manual_and_scan_drafts_use_confirmed_editable_inventory_for_recommendations(): void
+    public function test_manual_drafts_use_confirmed_editable_inventory_for_recommendations(): void
     {
         $customer = User::factory()->create();
         $type = VehicleType::factory()->create(['name' => 'Medium van', 'is_active' => true]);
@@ -243,11 +244,72 @@ class BookingWizardTest extends TestCase
             'estimated_weight_kg' => '160.00', 'estimated_volume_m3' => '3.000',
         ])->assertOk()->assertJsonPath('status', 'confirmed');
         $this->get($sizes)->assertOk()->assertSee('320.0 kg')->assertSee('6.00 m³')
-            ->assertViewHas('recommendedTypes', [$type->id]);
+            ->assertViewHas('recommendedTypeId', $type->id);
+    }
 
+    public function test_scan_recommends_only_the_smallest_eligible_size_that_fits_the_confirmed_load(): void
+    {
+        config(['scanner.base_url' => 'https://scanner.example.test']);
+        $customer = User::factory()->create();
+        $driver = DriverProfile::factory()->create();
+        $types = [];
+        foreach (['Box Truck' => 'large', 'Medium Van' => 'medium', 'Small Pickup' => 'small', 'Compact Van' => 'small'] as $name => $capacity) {
+            $types[$name] = VehicleType::factory()->create(['name' => $name, 'is_active' => true]);
+            Vehicle::factory()->for($types[$name])->for($driver, 'driver')->create([
+                'status' => 'active', 'capacity_kg' => $capacity, 'capacity_m3' => $capacity,
+            ]);
+        }
+
+        $this->actingAs($customer);
         $scan = $this->post(route('booking.store'), ['booking_method' => 'scan']);
         $scanDraft = $customer->bookings()->where('booking_method', 'scan')->sole();
         $scan->assertRedirect(route('scan-sessions.workspace', $scanDraft));
         $this->get(route('scan-sessions.workspace', $scanDraft))->assertOk()->assertSee('Review inventory');
+        $session = $this->postJson(route('scan-sessions.store', $scanDraft), ['direct' => true])->assertCreated();
+        parse_str(parse_url($session->json('scan_url'), PHP_URL_FRAGMENT), $fragment);
+        $device = $this->postJson('/api/scanner/pair', ['pairing_token' => $fragment['token']])
+            ->assertOk()->json('device_token');
+        $this->putJson('/api/scanner/inventory', [
+            'items' => [['item_type' => 'sofa', 'quantity' => 1], ['item_type' => 'wardrobe', 'quantity' => 20]],
+        ], ['Authorization' => 'Bearer '.$device])->assertNoContent();
+
+        $sizes = route('booking.edit', ['booking' => $scanDraft, 'step' => 'type']);
+        $this->get($sizes)->assertRedirect(route('booking.show', $scanDraft).'#inventory');
+        $sofa = $scanDraft->inventoryItems()->where('item_type', 'sofa')->sole();
+        $update = route('bookings.inventory.update', [$scanDraft, $sofa]);
+        $quantity = route('bookings.inventory.quantity', [$scanDraft, $sofa]);
+        $this->actingAs(User::factory()->create())->patchJson($quantity, ['quantity' => 2])->assertNotFound();
+        $this->actingAs($customer)->patchJson($quantity, ['quantity' => 0])
+            ->assertUnprocessable()->assertJsonValidationErrors('quantity');
+        $this->post($quantity, ['_method' => 'PATCH', 'quantity' => 2, 'status' => 'confirmed'], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('quantity', 2)->assertJsonPath('status', 'suggested');
+        $this->putJson('/api/scanner/inventory', [
+            'items' => [['item_type' => 'sofa', 'quantity' => 5]],
+        ], ['Authorization' => 'Bearer '.$device])->assertNoContent();
+        $this->assertSame(2, $sofa->refresh()->quantity);
+        $this->get(route('scan-sessions.workspace', $scanDraft))->assertOk()
+            ->assertSee('data-inventory-quantity', false);
+
+        $this->putJson($update, ['item_type' => 'sofa', 'quantity' => 1])->assertOk();
+
+        $page = $this->get($sizes)->assertOk()
+            ->assertSee('65.0 kg')->assertSee('2.20 m³')
+            ->assertSee('Box Truck')->assertSee('Medium Van')->assertSee('Compact Van')
+            ->assertViewHas('recommendedTypeId', $types['Small Pickup']->id);
+        $this->assertSame(1, substr_count($page->getContent(), ' Recommended</span>'));
+
+        $this->patchJson($quantity, ['quantity' => 2])
+            ->assertOk()->assertJsonPath('status', 'confirmed');
+        $this->get($sizes)->assertOk()
+            ->assertViewHas('recommendedTypeId', $types['Medium Van']->id);
+
+        $this->putJson($update, ['item_type' => 'sofa', 'quantity' => 1, 'estimated_weight_kg' => 901])->assertOk();
+        $this->get($sizes)->assertOk()
+            ->assertViewHas('recommendedTypeId', $types['Box Truck']->id);
+
+        $this->putJson($update, ['item_type' => 'sofa', 'quantity' => 1, 'estimated_weight_kg' => 2501])->assertOk();
+        $this->get($sizes)->assertOk()
+            ->assertSee('No available vehicle type matches this estimate.')
+            ->assertDontSee(' Recommended</span>', false);
     }
 }

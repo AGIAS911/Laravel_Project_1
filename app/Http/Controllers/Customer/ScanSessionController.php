@@ -24,7 +24,7 @@ class ScanSessionController extends Controller
         return view('booking.scan', compact('booking'));
     }
 
-    public function store(Request $request, Booking $booking)
+     public function store(Request $request, Booking $booking)
     {
         abort_unless(
             $booking->customer_id == $request->user()->id,
@@ -51,7 +51,7 @@ class ScanSessionController extends Controller
         if ($direct) {
             $scanUrl .= '&booking='.$booking->id;
         }
-
+  
         $scanSession = $booking->scanSessions()->create([
             'room_name' => $validated['room_name'] ?? 'Furniture scan',
             'status' => 'pending',
@@ -159,7 +159,7 @@ class ScanSessionController extends Controller
             foreach ($data['items'] as $item) {
                 $key = 'summary:'.$item['item_type'];
                 $saved = $session->inventoryItems()->firstOrNew(['tracking_key' => $key]);
-                if (!$saved->exists || $saved->status === 'suggested') {
+                if (!$saved->exists || ($saved->status === 'suggested' && !$saved->quantity_overridden)) {
                     $item['quantity'] = max($item['quantity'], $saved->quantity ?? 0);
                     $saved->fill($item + [
                         'booking_id' => $booking->id, 'source' => 'ai', 'status' => 'suggested',

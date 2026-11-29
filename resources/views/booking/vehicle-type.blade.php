@@ -1,11 +1,7 @@
 @extends('layouts.dashboard')
 
-@php
-    $heading = $booking->needsInventory() ? 'Recommended vehicle sizes' : 'Choose your vehicle size';
-@endphp
-
-@section('title', $heading . ' | MoveIt')
-@section('page-title', $heading)
+@section('title', 'Choose your vehicle size | MoveIt')
+@section('page-title', 'Choose your vehicle size')
 @section('page-description', 'Choose the size for your move. We match a driver and vehicle after your deposit is verified.')
 
 @section('actions')
@@ -23,7 +19,7 @@
             <div>
                 <strong>Estimated load</strong>
                 <p>{{ number_format($estimate['weight'], 1) }} kg · {{ number_format($estimate['volume'], 2) }} m³</p>
-                <p>{{ $recommendedTypes ? 'Recommended types have at least one active vehicle that fits these estimates.' : 'No available vehicle type matches this estimate. Review your inventory or contact support if you need a larger vehicle.' }}</p>
+                <p>{{ $recommendedTypeId !== null ? 'The recommended size is the smallest fit for your estimated weight and volume.' : 'No available vehicle type matches this estimate. Review your inventory or contact support if you need a larger vehicle.' }}</p>
                 <a href="{{ route('booking.show', $booking) }}#inventory">Edit inventory estimates</a>
             </div>
         </div>
@@ -42,7 +38,6 @@
                     @foreach ($vehicleTypes as $vehicleType)
                         @php
                             $sizes = $vehicleType->vehicles->pluck('capacity_m3')->filter()->unique()->map(fn ($size) => ucfirst($size))->join(', ');
-                            $recommended = in_array($vehicleType->id, $recommendedTypes, true);
                             $optionId = 'booking-vehicle-type-'.$vehicleType->id;
                         @endphp
                         <label class="booking-type-option">
@@ -55,7 +50,7 @@
                                 <span class="booking-type-details" id="{{ $optionId }}-details">
                                     @if ($sizes)<span>Capacity: {{ $sizes }}</span>@endif
                                     @if ($vehicleType->description)<span>{{ $vehicleType->description }}</span>@endif
-                                    @if ($recommended)
+                                    @if ($vehicleType->id === $recommendedTypeId)
                                         <span class="inventory-pill is-confirmed"><i class="fa-solid fa-star" aria-hidden="true"></i> Recommended</span>
                                     @endif
                                 </span>
